@@ -377,6 +377,40 @@ test('the example (examples/basic) renders', {skip: !chrome && 'Chrome not found
   assert.deepEqual(report.warnings, []);
 });
 
+test('slow zooms and pans move smoothly (sub-pixel, no whole-pixel judder)', () => {
+  // A soft vertical line at x=100 of a 200x200 picture. Its position is found from the brightness centroid of each output frame.
+  ff('-f', 'lavfi', '-i', "color=c=gray:s=200x200,format=gray,geq=lum='40+120*exp(-pow((X-100)/3\\,2))'", '-frames:v', '1', path.join(dir, 'line.png'));
+  const centroids = (file) => {
+    const raw = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', 'extractplanes=y', '-f', 'rawvideo', '-'], {maxBuffer: 1 << 26});
+    const out = [];
+    for (let f = 0; f < raw.length / (200 * 200); f++) {
+      let sw = 0, sx = 0;
+      for (let y = 0; y < 200; y++) for (let x = 0; x < 200; x++) {
+        const v = Math.max(0, raw[f * 40000 + y * 200 + x] - 60);
+        sw += v; sx += v * x;
+      }
+      out.push(sx / sw);
+    }
+    return out;
+  };
+  // How unevenly the line moves: the root mean square of the change in its per-frame step.
+  const unevenness = (xs) => {
+    const d = xs.slice(1).map((x, i) => x - xs[i]);
+    const dd = d.slice(1).map((v, i) => v - d[i]);
+    return Math.sqrt(dd.reduce((a, v) => a + v * v, 0) / dd.length);
+  };
+  const base = {composition: comp(60, 200, 200), background: '#000000'};
+  // A 10% zoom over 60 frames about x=60: the line at x=100 drifts right by 4 px (about 0.07 px per frame).
+  const zoom = centroids(run({...base, layers: [{type: 'video', src: 'line.png', scale: {keyframes: [[0, 1], [60, 1.1]]}, origin: [0.3, 0.5]}]}, ['--crf', '0']).out);
+  assert.ok(Math.abs(zoom[0] - 100) < 0.3, `the zoom starts from the picture as it is (${zoom[0].toFixed(2)})`);
+  assert.ok(zoom[59] - zoom[0] > 3, `the zoom moves the line (${(zoom[59] - zoom[0]).toFixed(2)} px)`);
+  assert.ok(unevenness(zoom) < 0.15, `the zoom is smooth (${unevenness(zoom).toFixed(3)})`);
+  // A pan of 20 px over 60 frames (a third of a pixel per frame).
+  const pan = centroids(run({...base, layers: [{type: 'video', src: 'line.png', crop: {x: {keyframes: [[0, 0], [60, 20]]}, y: 0, width: 180, height: 180}, fit: 'fill'}]}, ['--crf', '0']).out);
+  assert.ok(pan[0] - pan[59] > 15, `the pan moves the line (${(pan[0] - pan[59]).toFixed(2)} px)`);
+  assert.ok(unevenness(pan) < 0.15, `the pan is smooth (${unevenness(pan).toFixed(3)})`);
+});
+
 test('solid color clips (blackouts, color overlays)', () => {
   const y = lumas(run({composition: comp(20), layers: [{type: 'video', src: 'gray.png'}, {type: 'video', clips: [{color: '#000000', from: 10, durationInFrames: 10, fadeIn: 10}]}]}).out);
   near(y[5], 16 + (200 / 255) * 219, 3, 'before the blackout');

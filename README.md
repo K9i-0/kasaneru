@@ -250,6 +250,7 @@ Keyframes are `{"keyframes": [[frame, value], ...], "easing": "linear"}`. `easin
 - **ffmpeg `scale`**: with the default rounding, the color matrix conversion (BT.601→BT.709) darkens luma by 2 levels. Always add `flags=accurate_rnd+full_chroma_int`
 - **Shifting the start position with `setpts`**: adding a value rounded to seconds can come out one frame early because of truncation. Compute it in an expression from the frame count and `round()` it
 - **concat input**: writing `option framerate` for each image makes display times frame-accurate
+- **Slow zooms and pans**: `zoompan` and `crop` only move in whole pixels, so a slowly zooming or panning still picture judders: it wobbles back and forth from frame to frame, or alternates between moving 0 px and 2 px. Keyframed `scale` and `crop` are drawn with `perspective`, which interpolates at sub-pixel positions. A pan shifts the picture by the fractional amount and then crops (resizing in between blurs the edges). The frame number `in` in `perspective` expressions starts at 1
 - **Nesting in ffmpeg expressions**: nesting `if` for keyframes in order from the first one hits the expression depth limit at around 100 points ("Missing ')' or too many args"). Split the span in halves and nest those instead
 - **Browser capture**
   - Images that failed to load cannot be counted by `img.decode()` failures. A failed image stays `complete`, so from the next frame on it is no longer among the things waited for. Judge by `naturalWidth` after waiting

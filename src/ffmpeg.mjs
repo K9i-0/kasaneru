@@ -50,6 +50,16 @@ export const easingNames = Object.keys(EASINGS);
 
 // Turns [[frame, value], ...] into an ffmpeg expression in the variable n. Outside the range it holds the end value.
 // Splits the span in halves and nests the ifs. Nesting in order from the first keyframe hits the depth limit of ffmpeg expressions at around 100 points.
+// Stretches the rectangle of the input at (x, y) of size (w, h) (expressions; W, H and the frame number `in` can be used; `in` starts at 1) over the whole frame,
+// interpolating at sub-pixel positions. Used for slow zooms and pans, where whole-pixel steps show as judder.
+// perspective maps the output pixel o to the input position x0 + o*(x1-x0)/W (corner-referenced), so shift by half a pixel
+// to line up pixel centers; otherwise the edge of the rectangle mixes in what lies just outside it.
+function subPixelRect(x, y, w, h) {
+  const x0 = `(${x}+0.5*${w}/W-0.5)`, y0 = `(${y}+0.5*${h}/H-0.5)`, x1 = `(${x0}+${w})`, y1 = `(${y0}+${h})`;
+  const q = (e) => `'${e}'`;
+  return `perspective=x0=${q(x0)}:y0=${q(y0)}:x1=${q(x1)}:y1=${q(y0)}:x2=${q(x0)}:y2=${q(y1)}:x3=${q(x1)}:y3=${q(y1)}:interpolation=cubic:eval=frame`;
+}
+
 export function keyframeExpr(keyframes, easing = 'linear', n = 'n') {
   const ease = EASINGS[easing];
   if (!ease) throw new Error(`unknown easing: ${easing}`);
@@ -227,9 +237,15 @@ export function buildFfmpegArgs({manifest, manifestDir, scenes, out, encoder, cr
           if (clip.reverse) chain.push(`trim=end_frame=${dur}`, 'reverse');
         }
         // Cut out part of the asset (such as panning when converting to vertical video). The position can be keyframed.
-        if (crop) {
-          const cv = (v) => (isKeyframed(v) ? `'${keyframeExpr(v.keyframes, v.easing, 'n')}'` : v ?? 0);
-          chain.push(`crop=${crop.width}:${crop.height}:${cv(crop.x)}:${cv(crop.y)}`);
+        if (crop && (isKeyframed(crop.x) || isKeyframed(crop.y))) {
+          // A moving crop: crop only moves in whole pixels (judder in a slow pan), so shift the whole picture by a sub-pixel amount
+          // with perspective (a pure translation, nothing is resized) and then crop at the top-left.
+          // perspective needs planar formats; pictures are made planar RGB so that no color matrix conversion happens here.
+          const cv = (v) => (isKeyframed(v) ? `(${keyframeExpr(v.keyframes, v.easing, '(in-1)')})` : String(v ?? 0));
+          if (image || solid) chain.push(`format=${!solid && inputHasAlpha(file) ? 'gbrap' : 'gbrp'}`);
+          chain.push(subPixelRect(cv(crop.x), cv(crop.y), 'W', 'H'), `crop=${crop.width}:${crop.height}:0:0`);
+        } else if (crop) {
+          chain.push(`crop=${crop.width}:${crop.height}:${crop.x ?? 0}:${crop.y ?? 0}`);
         }
         // Extend the last frame, cut one frame longer, and set the visible span with the enable option of overlay.
         // When cut to exactly its length, overlay can detect the end of the input first and drop the last frame. When the asset is short, it holds on its last frame.
@@ -277,9 +293,10 @@ export function buildFfmpegArgs({manifest, manifestDir, scenes, out, encoder, cr
             chain.push(`pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black@0`);
           }
           if (isKeyframed(zoom)) {
-            // Keyframed scale. zoompan rounds the crop position to integers and jitters, so scale up 2x before cropping.
-            const z = keyframeExpr(zoom.keyframes, zoom.easing, 'on');
-            chain.push(`scale=${w * 2}:${h * 2}:flags=bicubic`, `zoompan=z='${z}':x='iw*${ox}*(1-1/(${z}))':y='ih*${oy}*(1-1/(${z}))':d=1:s=${w}x${h}:fps=${fps}`);
+            // Keyframed scale. Cropping (zoompan, crop) moves in whole pixels, which makes a slow zoom wobble back and forth,
+            // so sample the visible rectangle with perspective at sub-pixel positions. As before, the scale does not go below 1.
+            const z = `max(1,${keyframeExpr(zoom.keyframes, zoom.easing, '(in-1)')})`;
+            chain.push(subPixelRect(`(W*${ox}*(1-1/${z}))`, `(H*${oy}*(1-1/${z}))`, `(W/${z})`, `(H/${z})`));
           } else if (zoom !== 1) {
             const zw = Math.round(w * zoom), zh = Math.round(h * zoom);
             chain.push(`scale=${zw}:${zh}`, `crop=${w}:${h}:${Math.round((zw - w) * ox)}:${Math.round((zh - h) * oy)}`);
