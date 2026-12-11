@@ -2,6 +2,12 @@
 
 All notable changes to `kasaneru` are documented in this file.
 
+## [0.1.2] - 2026-12-11
+
+### Fixed
+
+- Slow zooms (keyframed `scale`) and pans (keyframed `crop`) no longer judder. They moved in whole pixels, so a slow zoom wobbled back and forth from frame to frame and a slow pan alternated between 0 px and 2 px steps. They are now drawn with sub-pixel precision.
+
 ## [0.1.1] - 2026-11-27
 
 ### Added
