@@ -217,7 +217,9 @@ export function buildFfmpegArgs({manifest, manifestDir, scenes, out, encoder, cr
 
         // Chain the filters in order. Break the chain just before a filter that needs two inputs (the mask).
         let head = `[${i}:v]`;
-        let chain = [`fps=${fps}`];
+        // With -stream_loop, ffmpeg (9.1) shifts each pass by the length of the longest stream of the file. When the audio is a little
+        // longer than the video (AAC padding), a gap appears at every wrap and the last frame repeats, so number the frames again in order.
+        let chain = loopAll ? ['setpts=N/FRAME_RATE/TB', `fps=${fps}`] : [`fps=${fps}`];
         const cut = () => {
           const label = `c${++uid}`;
           graph.push(`${head}${chain.join(',')}[${label}]`);
