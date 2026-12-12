@@ -2,7 +2,7 @@
 // Compositing is done in YUV 4:2:0 (BT.709, limited range). The color conversion matrix is stated explicitly for each input.
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {writeFileSync} from 'node:fs';
+import {closeSync, openSync, readSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {interpolate} from './anim.mjs';
 import {cubeLut, parseFilter} from './cssfilter.mjs';
@@ -111,6 +111,59 @@ function atempoChain(rate) {
   return parts;
 }
 
+// One input per still image also means one decoder thread pool per image.
+// Feed a plain sequence of single-frame PNGs to one decoder. Check IHDR
+// rather than starting ffprobe hundreds of times. Animated PNGs and RGB
+// with a transparency key need their own timing or pixel format.
+function pngFormat(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(33);
+    if (readSync(fd, buf, 0, 33, 0) !== 33 ||
+        buf.toString('hex', 0, 16) !== '89504e470d0a1a0a0000000d49484452' ||
+        ![2, 6].includes(buf[25])) return null;
+    const format = buf.toString('hex', 16, 29);
+    // acTL and tRNS, when present, come before the first IDAT.
+    for (let pos = 33; readSync(fd, buf, 0, 8, pos) === 8; pos += 12 + buf.readUInt32BE(0)) {
+      const type = buf.toString('ascii', 4, 8);
+      if (type === 'IDAT') return format;
+      if (type === 'acTL' || type === 'tRNS') return null;
+    }
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function pngSequence(layer, abs) {
+  const {clips} = layer;
+  if (!layer.sequence || !clips || clips.length < 2 || layer.overlap) return null;
+  // Clip-local effects and keyframes must still restart on each clip.
+  const allowed = ['type', 'sequence', 'clips', 'overlap', 'width', 'height', 'x', 'y', 'fit', 'align'];
+  if (Object.keys(layer).some((key) => !allowed.includes(key))) return null;
+  const files = [];
+  let format;
+  for (const clip of clips) {
+    if (clip.durationInFrames !== 1 || clip.from !== clips[0].from + files.length ||
+        !/\.png$/i.test(clip.src) || Object.keys(clip).some((k) => !['src', 'durationInFrames', 'from'].includes(k))) return null;
+    const file = abs(clip.src);
+    if (/[\r\n]/.test(file)) return null;
+    const current = pngFormat(file);
+    if (!current || (format && current !== format)) return null;
+    format = current;
+    files.push(file);
+  }
+  return files;
+}
+
+// Round the two timestamps independently to avoid accumulating timing error.
+function concatEntry(file, from, to, fps) {
+  if (/[\r\n]/.test(file)) throw new Error('A file name in a concat list cannot contain a line break');
+  const us = (f) => Math.round(f * 1e6 / fps);
+  const quoted = file.replaceAll("'", "'\\''");
+  return [`file '${quoted}'`, `option framerate ${fps}`, `duration ${((us(to) - us(from)) / 1e6).toFixed(6)}`];
+}
+
 export function buildFfmpegArgs({manifest, manifestDir, scenes, out, encoder, crf, audioBitrate, workDir, range = null, still = false, format = 'mp4'}) {
   const {width: W, height: H, fps, durationInFrames: N} = manifest.composition;
   const abs = (p) => path.resolve(manifestDir, p);
@@ -183,7 +236,10 @@ export function buildFfmpegArgs({manifest, manifestDir, scenes, out, encoder, cr
   for (const layer of manifest.layers) {
     if (layer.type === 'video') {
       const w = layer.width ?? W, h = layer.height ?? H, x = layer.x ?? 0, y = layer.y ?? 0;
-      const clips = layer.clips ?? [{...layer, type: undefined}];
+      const sequence = pngSequence(layer, abs);
+      const clips = sequence
+        ? [{...layer.clips[0], durationInFrames: sequence.length}]
+        : layer.clips ?? [{...layer, type: undefined}];
       for (const clip of clips) {
         // A clip with color uses a picture filled with that color as its asset (blackouts, bars, color overlays).
         const solid = clip.color !== undefined;
@@ -209,9 +265,17 @@ export function buildFfmpegArgs({manifest, manifestDir, scenes, out, encoder, cr
         const fadeIn = clip.fadeIn ?? 0, fadeOut = clip.fadeOut ?? 0;
 
         const inputOpts = image ? ['-loop', '1', '-framerate', String(fps)] : loopAll ? ['-stream_loop', '-1'] : [];
-        const i = solid
-          ? addInput('-f', 'lavfi', '-i', `color=c=${clip.color.replace('#', '0x')}:s=${get('width', W)}x${get('height', H)}:r=${fps},format=rgb24`)
-          : addInput(...inputOpts, '-i', file);
+        let i;
+        if (sequence) {
+          const list = path.join(workDir, `video.${inputCount}.ffconcat`);
+          const lines = sequence.flatMap((file, frame) => concatEntry(file, frame, frame + 1, fps));
+          writeFileSync(list, ['ffconcat version 1.0', ...lines, ''].join('\n'));
+          i = addInput('-f', 'concat', '-safe', '0', '-i', list);
+        } else if (solid) {
+          i = addInput('-f', 'lavfi', '-i', `color=c=${clip.color.replace('#', '0x')}:s=${get('width', W)}x${get('height', H)}:r=${fps},format=rgb24`);
+        } else {
+          i = addInput(...inputOpts, '-i', file);
+        }
         const convert = `in_color_matrix=${image ? 'bt601' : inputMatrix(file)}:in_range=${image ? 'pc' : inputRange(file)}:${TO_WORK}`;
         const crop = clip.crop, align = get('align', [0.5, 0.5]), flip = get('flip', ''), key = get('chromaKey'), corners = get('corners'), shake = clip.shake;
 
@@ -460,10 +524,7 @@ export function buildFfmpegArgs({manifest, manifestDir, scenes, out, encoder, cr
         // One input per layer. The times at which the picture changes are given in a concat list.
         const size = layer.canvas ?? layer.region;
         const lines = ['ffconcat version 1.0'];
-        // Each display time is written in microseconds as "start time of the next picture − start time of this picture".
-        // Rounding the length of each span separately and adding them up accumulates error, and a change can come one frame late.
-        const us = (frame) => Math.round((frame * 1e6) / fps);
-        const entry = (file, from, to) => lines.push(`file '${file}'`, `option framerate ${fps}`, `duration ${((us(to) - us(from)) / 1e6).toFixed(6)}`);
+        const entry = (file, from, to) => lines.push(...concatEntry(file, from, to, fps));
         if (layer.opaque) {
           // An opaque layer (JPEG) cannot have transparent pictures in between, so for spans where nothing is drawn, keep showing the previous picture and switch the overlay off.
           const ranges = [];

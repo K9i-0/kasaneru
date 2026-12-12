@@ -91,6 +91,45 @@ test('still image clip', () => {
   near(y[7], BG, 1, 'background after');
 });
 
+test('one decoder for a long sequence of single-frame PNGs, in clip order', async () => {
+  const bright = "bright frame's.png";
+  ff('-f', 'lavfi', '-i', 'color=white:s=64x64,format=rgb24', '-frames:v', '1', path.join(dir, bright));
+  const clips = Array.from({length: 720}, (_, f) => ({src: f % 3 ? bright : 'gray.png', durationInFrames: 1}));
+  clips[0].from = 2;
+  const manifest = {composition: {...comp(724), fps: 24}, layers: [{type: 'video', sequence: true, clips}]};
+  const out = await runWithTimeout(manifest, ['--keep-work', '--crf', '0']);
+  const graph = readFileSync(out.replace(/\.mp4$/, '.work/filter.txt'), 'utf8');
+  assert.equal(graph.match(/\[\d+:v\]/g).length, 1);
+  const y = lumas(out);
+  assert.equal(y.length, 724);
+  for (let f = 0; f < y.length; f++) {
+    const expected = f < 2 || f >= 722 ? BG : (f - 2) % 3 ? 235 : 188;
+    near(y[f], expected, 2, `frame ${f}`);
+  }
+  const part = lumas(run(manifest, ['--frames', '719-722', '--crf', '0']).out);
+  assert.deepEqual(part, y.slice(719, 723), 'a range includes the last image and the following background');
+});
+
+test('PNG sequences preserve alpha, layer placement and per-clip timing', () => {
+  for (const [name, color] of [['clear', 'black@0'], ['lit', 'white']]) {
+    ff('-f', 'lavfi', '-i', `color=${color}:s=64x64,format=rgba`, '-frames:v', '1', path.join(dir, name + '.png'));
+  }
+  const png = (src, extra = {}) => ({src: src + '.png', durationInFrames: 1, ...extra});
+  const render = (clips) => run({composition: comp(6, 128, 64), layers: [
+    {type: 'video', src: 'src.mp4'},
+    {type: 'video', sequence: true, x: 64, width: 64, height: 64, clips},
+  ]}).out;
+  const out = render([png('lit'), png('clear'), png('lit')]);
+  const left = lumas(out, {crop: '16:16:8:8'}), right = lumas(out, {crop: '16:16:72:8'});
+  for (const f of [0, 1, 2, 3]) {
+    near(left[f], lumaOf(f), 2, `left ${f}`);
+    near(right[f], f === 0 || f === 2 ? 235 : lumaOf(f), 2, `right ${f}`);
+  }
+  const gap = render([png('lit'), png('lit', {from: 3}), png('lit', {opacity: 0})]);
+  const y = lumas(gap, {crop: '16:16:72:8'});
+  for (let f = 0; f < 6; f++) near(y[f], f === 0 || f === 3 ? 235 : lumaOf(f), 2, `custom clips ${f}`);
+});
+
 test('fit (contain makes the margins transparent)', () => {
   const {out} = run({composition: comp(5, 128, 64), background: '#000000', layers: [{type: 'video', src: 'src.mp4', freeze: 40, fit: 'contain'}]});
   near(lumas(out, {crop: '24:64:2:0'})[2], BG, 1, 'the left margin is background');

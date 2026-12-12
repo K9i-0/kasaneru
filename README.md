@@ -107,6 +107,8 @@ List clips in `clips`. If there is only one clip, `src` and the rest can be writ
 
 Setting `"sequence": true` on a layer lines the clips up one after another (`from` is set automatically and lengths are read from the assets). `overlap` makes neighboring clips overlap (combined with fades, this gives a crossfade).
 
+For a frame sequence, give each PNG clip `"durationInFrames": 1` and set `"sequence": true` on the video layer. When the clips are consecutive and all the images have the same dimensions and PNG format (RGB or RGBA), kasaneru reads them in list order through one decoder. This keeps the number of threads bounded even for thousands of frames. File names can be arbitrary. You can set `x`, `y`, `width`, `height`, `fit` and `align` on the layer. Gaps, overlaps, extra clip settings and effects use separate inputs.
+
 | Clip option | Meaning |
 |---|---|
 | `src` | A video or still image |
