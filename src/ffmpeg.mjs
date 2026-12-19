@@ -601,12 +601,18 @@ export function buildFfmpegArgs({manifest, manifestDir, scenes, out, encoder, cr
   }
   // Finishing: a track with volume above 1 can push the sum into clipping, so apply the limiter and loudness normalization last if needed.
   const m = manifest.master ?? {};
+  // loudnorm processes 100 ms blocks. When the last block is partial, the
+  // timestamp of its final buffered audio can jump to the next full block.
+  // Count samples again at the output rate before cutting the requested range.
   const master = (m.limiter ? `,alimiter=limit=${m.limiter}:level=disabled` : '')
-    + (m.loudnorm ? `,loudnorm=I=${m.loudnorm.i ?? -16}:TP=${m.loudnorm.tp ?? -1.5}:LRA=${m.loudnorm.lra ?? 11},aresample=${SAMPLE_RATE}` : '');
+    + (m.loudnorm ? `,loudnorm=I=${m.loudnorm.i ?? -16}:TP=${m.loudnorm.tp ?? -1.5}:LRA=${m.loudnorm.lra ?? 11},aresample=${SAMPLE_RATE},asetpts=NB_CONSUMED_SAMPLES` : '');
   const withAudio = mixed.length > 0 && !still && format !== 'gif';
   if (withAudio) {
     const cut = range ? `,atrim=start=${sec(range[0])}:end=${sec(range[1] + 1)},asetpts=PTS-STARTPTS` : '';
-    graph.push(`${mixed.join('')}amix=inputs=${mixed.length}:normalize=0:duration=longest,apad=whole_dur=${sec(N)},atrim=duration=${sec(N)}${master}${cut}[aout]`);
+    // After the first input ends, amix can return NOPTS or a jump even though the
+    // samples are contiguous. Its time base is 1/sample_rate. Restore the clock
+    // before apad and atrim use it for the end of the composition and --frames.
+    graph.push(`${mixed.join('')}amix=inputs=${mixed.length}:normalize=0:duration=longest,asetpts=NB_CONSUMED_SAMPLES,apad=whole_dur=${sec(N)},atrim=duration=${sec(N)}${master}${cut}[aout]`);
   }
 
   // When rendering only part of the frames.

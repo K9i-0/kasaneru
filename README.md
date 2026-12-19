@@ -182,6 +182,8 @@ For more elaborate captions, such as per-speaker colors, write them in a `scene`
 
 ### audio
 
+Audio timing follows the number of 48 kHz samples after mixing and again after `master.loudnorm`. Later cues keep their timing when an early track ends, even when the duration includes a fraction of a 100 ms block. Silence fills the rest of the composition. A `--frames` range uses the same clock as the full render.
+
 | Option | Meaning |
 |---|---|
 | `src` | Audio, or a video that contains audio |

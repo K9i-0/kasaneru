@@ -2,6 +2,13 @@
 
 All notable changes to `kasaneru` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- A mix could lose timestamps after the first audio track ended. Later cues could drift and trailing silence could disappear. Full renders and frame ranges now use the number of mixed samples to keep time.
+- With `master.loudnorm`, a duration between 100 ms boundaries could cause a gap near the end of the soundtrack. Normalized audio now gets continuous timestamps before range selection.
+
 ## [0.1.5] - 2026-12-19
 
 ### Fixed

@@ -5,6 +5,7 @@ import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {withBrowserPipes} from '../src/backends/launch.mjs';
+import {buildFfmpegArgs} from '../src/ffmpeg.mjs';
 import {fixInterleave, measureSkew, skewSeconds} from '../src/interleave.mjs';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -923,6 +924,51 @@ test('a range of a long composition with many audio tracks finishes and has the 
     assert.ok(signal > 0, `--frames ${a}-${b}: the span has audio`);
     const db = 10 * Math.log10(diff / signal + 1e-20);
     assert.ok(db < -60, `--frames ${a}-${b}: difference from the full render is ${db.toFixed(1)} dB`);
+  }
+});
+
+test('audio: loudnorm keeps the samples in a partial 100 ms block before the final three seconds', () => {
+  const manifest = {
+    composition: comp(143), layers: [{type: 'video', src: 'gray.png'}],
+    audio: [{src: 'tone.wav', loop: true}], master: {loudnorm: {i: -15}},
+  };
+  const frame = 48000 * 2 / FPS;
+  const full = pcm(run(manifest, [], {ext: 'mov'}).out);
+  assert.equal(full.length, 143 * frame);
+  for (const [start, end] of [[0, 142], [81, 121]]) {
+    const part = pcm(run(manifest, ['--frames', `${start}-${end}`], {ext: 'mov'}).out);
+    assert.equal(part.length, (end - start + 1) * frame);
+    assert.ok(part.every((v, i) => v === full[start * frame + i]), 'the range begins at the correct sample');
+  }
+});
+
+test('audio: a missing or discontinuous mix timestamp cannot move a later cue or truncate the tail', () => {
+  const manifest = {
+    composition: comp(90), layers: [],
+    audio: [{src: 'tone.wav', durationInFrames: 15}, {src: 'tone.wav', from: 60, durationInFrames: 6}],
+  };
+  const workDir = path.join(dir, 'mix-clock');
+  mkdirSync(workDir);
+  const out = path.join(workDir, 'mix.mov');
+  // The order in which the decoders finish decides whether amix loses timestamps.
+  // Reproduce both kinds of bad clock at its output, without changing the samples.
+  for (const range of [null, [45, 89]]) {
+    const args = buildFfmpegArgs({manifest, manifestDir: dir, scenes: {}, out, workDir, range, format: 'mov'});
+    const script = path.join(workDir, 'filter.txt');
+    const graph = readFileSync(script, 'utf8');
+    const renderSamples = () => { ff(...args); return pcm(out); };
+    const expected = renderSamples();
+    const start = range?.[0] ?? 0, frame = 48000 * 2 / FPS;
+    assert.equal(expected.length, (90 - start) * frame);
+    assert.ok(expected.subarray((60 - start) * frame, (66 - start) * frame).some(x => Math.abs(x) > 0.01));
+    for (const bad of ['NAN', 'PTS+1600']) {
+      const broken = graph.replace(/amix=[^,;]+/, `$&,asetpts='if(gte(N,24000),${bad},PTS)'`);
+      assert.notEqual(broken, graph);
+      writeFileSync(script, broken);
+      const actual = renderSamples();
+      assert.equal(actual.length, expected.length, 'the full silence after the last cue is present');
+      assert.ok(actual.every((v, i) => v === expected[i]), 'the cue plays at the same sample');
+    }
   }
 });
 
