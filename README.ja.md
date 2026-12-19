@@ -190,6 +190,7 @@ macOS では Chrome の補助プロセスが出力を開いたままにするこ
 | `from` `durationInFrames` `trimBefore` | 鳴らす位置、長さ、頭を飛ばす量 |
 | `playbackRate` `loop` `reverse` | 速度（音程は保つ）、繰り返し、逆再生 |
 | `pitch` | 音程を半音単位で変える（長さは保つ） |
+| `pan` | 左端 `-1`、中央 `0`（既定）、右端 `1`。数値か `[[30, -0.8], [48, 0.8]]`、または `{keyframes, easing}` で指定。コマ番号は動画全体の通し番号。モノラルは左右のパワーの合計を保つ。ステレオは反対側の音も一緒に移すので、重なる分だけ音量に余裕を持たせる。 |
 | `group` `duck` | `duck: {by: グループ名, to, attack, release, lead, tail, threshold}` で、そのグループのトラックが実際に鳴っている間だけ音量を下げる（BGMを声の下へ）。`to` は元の `volume` に対する倍率（既定 `0.35`。例: `volume: 0.3` に `to: 0.5` で `0.15`）。`threshold`（dB、既定 `-35`）を下回る無音区間では音量を戻し、`threshold: false` にするとトラックの配置区間全体を下げる |
 | `volume` | 数値か `[[コマ, 値], ...]`（`{keyframes, easing}` でも書ける）。キーフレームの間は直線でつながるので、段差は直前のコマに元の値を置く |
 | `fadeIn` `fadeOut` | フェード（コマ数） |

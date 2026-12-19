@@ -297,6 +297,9 @@ test('check reports malformed values with their locations instead of crashing or
     [{audio: [null]}, 'audio[0]'],
     [{audio: [{src: 'notmedia.txt'}]}, 'audio[0].src'],
     [{audio: [{src: 'tone.wav', duck: null}]}, 'audio[0].duck'],
+    [{audio: [{src: 'tone.wav', pan: 1.1}]}, 'audio[0].pan'],
+    [{audio: [{src: 'tone.wav', pan: {keyframes: [[10, -2], [30, 0]]}}]}, 'audio[0].pan'],
+    [{audio: [{src: 'tone.wav', pan: [null, [30, 0]]}]}, 'audio[0].pan[0]'],
     [{audio: [{src: 'tone.wav', duck: {by: 'voice', to: 'low'}}]}, 'audio[0].duck.to'],
     [{layers: [{type: 'video', clips: [null]}]}, 'layers[0].clips[0]'],
     [{layers: [null]}, 'layers[0]'],
@@ -760,6 +763,42 @@ test('mono audio goes to left and right at 0.707x each (the same as ffmpeg -ac 2
   near(level(run(manifest({src: 'tone_ac2.wav'})).out), mono, 0.3, 'the stereo version of the same sound comes out the same');
   const full = level(run(manifest({src: 'tone.wav', volume: 1.4142})).out);
   near(full, source, 0.3, 'multiplying volume by 1.4142 puts the original level on each channel');
+});
+
+test('pan moves mono and stereo tracks on the composition clock, including frame ranges', () => {
+  const level = (out, start = 0.1, duration = 0.2) => {
+    const raw = execFileSync('ffmpeg', ['-v', 'error', '-i', out, '-ss', String(start), '-t', String(duration), '-map', '0:a', '-ar', '8000', '-f', 'f32le', '-']);
+    const x = new Float32Array(raw.buffer, raw.byteOffset, raw.length / 4);
+    return [0, 1].map((ch) => 10 * Math.log10(x.reduce((a, v, i) => a + (i % 2 === ch ? v * v : 0), 0) * 2 / x.length + 1e-12));
+  };
+  const movie = (pan, src = 'tone.wav') => ({
+    composition: comp(60), layers: [{type: 'video', src: 'gray.png'}],
+    audio: [{src, from: 15, trimBefore: 10, durationInFrames: 45, pan}],
+  });
+  const source = level(run(movie(0)).out, 0.7)[0] + 3.01;
+  const keys = [[15, -1], [30, -1], [45, 1], [60, 1]];
+  const sweep = run(movie(keys)).out;
+  const left = level(sweep, 0.7), center = level(sweep, 1.22, 0.06), right = level(sweep, 1.6);
+  near(left[0], source, 0.4, 'hard left');
+  near(right[1], source, 0.4, 'hard right');
+  assert.ok(left[1] < -60 && right[0] < -60, 'opposite side is silent');
+  for (const v of center) near(v, source - 3.01, 0.45, 'constant power at the midpoint');
+  const cut = level(run(movie({keyframes: keys, easing: 'inCubic'}), ['--frames', '45-59']).out);
+  near(cut[1], source, 0.4, 'range uses absolute time');
+  assert.ok(cut[0] < -60);
+  // A left-only stereo source must still be heard when moved all the way right.
+  ff('-i', path.join(dir, 'tone.wav'), '-af', 'pan=stereo|c0=c0|c1=0*c0', path.join(dir, 'left.wav'));
+  const moved = level(run(movie(1, 'left.wav')).out, 0.7);
+  near(moved[1], source, 0.4, 'left channel reaches the right');
+  assert.ok(moved[0] < -60);
+  ff('-i', path.join(dir, 'tone.wav'), '-af', 'pan=stereo|c0=0*c0|c1=c0', path.join(dir, 'right.wav'));
+  const stereo = run(movie(keys, 'right.wav')).out;
+  const first = level(stereo, 0.7), last = level(stereo, 1.6);
+  near(first[0], source, 0.4, 'right channel reaches the left');
+  near(last[1], source, 0.4, 'right channel returns to the right');
+  assert.ok(first[1] < -60 && last[0] < -60);
+  const half = level(run(movie(-0.5)).out, 0.7);
+  near(half[0] - half[1], 7.66, 0.4, 'equal-power law halfway to the left');
 });
 
 test('audio bitrate (--audio-bitrate)', () => {

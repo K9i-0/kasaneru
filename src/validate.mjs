@@ -12,7 +12,7 @@ const CLIP = ['src', 'color', 'crop', 'reverse', 'shake', 'from', 'durationInFra
 const VIDEO_LAYER = ['type', 'clips', 'sequence', 'overlap', ...VISUAL, ...CLIP];
 const ADJUST_LAYER = ['type', 'region', 'from', 'durationInFrames', 'filter', 'vignette', 'grain', 'seed', 'radius'];
 const SCENE_LAYER = ['type', 'id', 'scene', 'region', 'canvas', 'x', 'y', 'opaque', 'page', 'blend'];
-const AUDIO = ['src', 'from', 'durationInFrames', 'trimBefore', 'playbackRate', 'loop', 'reverse', 'pitch', 'volume', 'fadeIn', 'fadeOut', 'group', 'duck'];
+const AUDIO = ['src', 'from', 'durationInFrames', 'trimBefore', 'playbackRate', 'loop', 'reverse', 'pitch', 'pan', 'volume', 'fadeIn', 'fadeOut', 'group', 'duck'];
 
 export function validateManifest(manifest, manifestDir, {backend = 'browser'} = {}) {
   const errors = [];
@@ -36,7 +36,7 @@ export function validateManifest(manifest, manifestDir, {backend = 'browser'} = 
     if (!Array.isArray(list) || list.length < 2) return err(where, 'Keyframes must be [[frame, value], ...] with at least 2 entries');
     list.forEach((k, i) => {
       if (!Array.isArray(k) || k.length !== 2 || !isNum(k[0]) || !isNum(k[1]) || (intFrames && !isInt(k[0]))) err(`${where}[${i}]`, 'Must be [frame (integer), value]');
-      else if (i > 0 && k[0] <= list[i - 1][0]) err(`${where}[${i}]`, 'The frame must be later than the previous keyframe');
+      else if (i > 0 && k[0] <= list[i - 1]?.[0]) err(`${where}[${i}]`, 'The frame must be later than the previous keyframe');
     });
     if (!Array.isArray(v) && v.easing !== undefined && !easingNames.includes(v.easing)) err(`${where}.easing`, `Must be one of ${easingNames.join(', ')}`);
   };
@@ -227,6 +227,14 @@ export function validateManifest(manifest, manifestDir, {backend = 'browser'} = 
     }
     timing(track, where);
     if (track.volume !== undefined) numOrKeyframes(track.volume, `${where}.volume`);
+    if (track.pan !== undefined) {
+      numOrKeyframes(track.pan, `${where}.pan`);
+      const points = Array.isArray(track.pan) ? track.pan : track.pan?.keyframes;
+      if ((isNum(track.pan) && Math.abs(track.pan) > 1) ||
+          (Array.isArray(points) && points.some((p) => isNum(p?.[1]) && Math.abs(p[1]) > 1))) {
+        err(`${where}.pan`, 'Pan values must be between -1 (left) and 1 (right)');
+      }
+    }
     for (const k of ['fadeIn', 'fadeOut']) if (track[k] !== undefined) frame(track[k], `${where}.${k}`);
     if (track.fadeOut && track.durationInFrames === undefined && !track.loop) err(`${where}.fadeOut`, 'fadeOut requires durationInFrames');
     if (track.pitch !== undefined && !isNum(track.pitch)) err(`${where}.pitch`, 'A number of semitones (example: -4) is required');

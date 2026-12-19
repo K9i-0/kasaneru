@@ -4,6 +4,10 @@ All notable changes to `kasaneru` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Audio tracks accept a fixed or keyframed `pan` to place and move sounds across the stereo field.
+
 ### Fixed
 
 - A mix could lose timestamps after the first audio track ended. Later cues could drift and trailing silence could disappear. Full renders and frame ranges now use the number of mixed samples to keep time.

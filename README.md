@@ -190,6 +190,7 @@ Audio timing follows the number of 48 kHz samples after mixing and again after `
 | `from` `durationInFrames` `trimBefore` | Where it plays, for how long, and how much to skip at the start |
 | `playbackRate` `loop` `reverse` | Speed (pitch is preserved), repeat, reverse playback |
 | `pitch` | Changes pitch in semitones (length is preserved) |
+| `pan` | Stereo position from `-1` (left) through `0` (default, center) to `1` (right). A number, `[[30, -0.8], [48, 0.8]]`, or `{keyframes, easing}`. Use frame numbers of the whole video. Mono uses equal power. Stereo moves the opposite channel across, so allow headroom when the channels overlap. |
 | `group` `duck` | `duck: {by: group name, to, attack, release, lead, tail, threshold}` lowers the volume only while tracks in that group are actually audible (BGM under voice). `to` is a multiplier on `volume` (default `0.35`; e.g., `volume: 0.3` with `to: 0.5` gives `0.15`). Silent stretches below `threshold` (dB, default `-35`) return to full volume; set `threshold: false` to duck across the entire track span |
 | `volume` | A number or `[[frame, value], ...]` (`{keyframes, easing}` also works). Keyframes are joined by straight lines, so for a step, put the old value on the frame just before |
 | `fadeIn` `fadeOut` | Fades (in frames) |

@@ -8,6 +8,28 @@ import {interpolate} from './anim.mjs';
 import {cubeLut, parseFilter} from './cssfilter.mjs';
 
 const SAMPLE_RATE = 48000;
+
+// Equal-power panning, as in Web Audio's StereoPannerNode. For a stereo
+// source move the far channel across instead of discarding its contents.
+// aeval's n counts samples after the cut and speed change. Convert to the
+// composition clock before adelay so we skip evaluating any leading silence.
+function stereoFilter(channels, pan, from, fps) {
+  const mono = channels === 1;
+  if (pan === undefined || pan === 0) {
+    // Keep the usual -3 dB down the center, the same as ffmpeg -ac 2.
+    return mono ? `pan=stereo|c0=${Math.SQRT1_2}*c0|c1=${Math.SQRT1_2}*c0` : 'aformat=channel_layouts=stereo';
+  }
+  const keys = Array.isArray(pan) ? pan : pan.keyframes;
+  const easing = pan.easing ?? 'linear';
+  const p = keys ? keyframeExpr(easing === 'linear' ? thinKeyframes(keys) : keys, easing, `(${from}+n*${fps}/${SAMPLE_RATE})`) : String(pan);
+  // A two-expression aeval on a mono stream can leave the pair unlabeled.
+  const stereo = 'aformat=channel_layouts=stereo';
+  if (mono) return `aeval='val(0)*cos((1+${p})*PI/4)|val(0)*sin((1+${p})*PI/4)':c=stereo,${stereo}`;
+  const angle = `st(0,(${p})*PI/2)`;
+  const left = `${angle};if(gt(ld(0),0),val(0)*cos(ld(0)),val(0)-val(1)*sin(ld(0)))`;
+  const right = `${angle};if(lt(ld(0),0),val(1)*cos(ld(0)),val(1)+val(0)*sin(ld(0)))`;
+  return `${stereo},aeval='${left}|${right}':c=stereo,${stereo}`;
+}
 // With the default rounding of swscale, the color matrix conversion (BT.601→BT.709) shifts luma by 2 levels. Always request accurate rounding.
 const ACCURATE = 'accurate_rnd+full_chroma_int';
 const TO_WORK = `out_color_matrix=bt709:out_range=tv:flags=bicubic+${ACCURATE}`;
@@ -583,9 +605,7 @@ export function buildFfmpegArgs({manifest, manifestDir, scenes, out, encoder, cr
       const ratio = 2 ** (track.pitch / 12);
       chain.push(`asetrate=${Math.round(SAMPLE_RATE * ratio)}`, `aresample=${SAMPLE_RATE}`, ...atempoChain(1 / ratio));
     }
-    // Mono goes to left and right at 0.707x each (-3 dB, constant power), the same as ffmpeg's own conversion (-ac 2):
-    // the loudness stays that of the source, and a mono voice mixed with stereo music is not 3 dB louder than expected.
-    chain.push(channels === 1 ? `pan=stereo|c0=${Math.SQRT1_2}*c0|c1=${Math.SQRT1_2}*c0` : 'aformat=channel_layouts=stereo');
+    chain.push(stereoFilter(channels, track.pan, from, fps));
     if (track.fadeIn) chain.push(`afade=t=in:st=0:d=${sec(track.fadeIn)}`);
     if (track.fadeOut && length !== undefined) chain.push(`afade=t=out:st=${sec(length - track.fadeOut)}:d=${sec(track.fadeOut)}`);
     // adelay after atrim/asetpts can emit leading silence frames with NOPTS/overflowed PTS, which makes amix cut off early; rebuild sample-accurate timestamps from 0.
