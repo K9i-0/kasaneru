@@ -225,6 +225,7 @@ Keyframes are `{"keyframes": [[frame, value], ...], "easing": "linear"}`. `easin
 | `src/ffmpeg.mjs` | Builds the ffmpeg filter from the manifest |
 | `src/validate.mjs` `src/resolve.mjs` | Manifest validation; resolving omissions and shorthands (sequencing, automatic length calculation, ducking) into concrete values |
 | `src/inspect.mjs` `src/sheet.mjs` `src/media.mjs` `src/srt.mjs` | Video inspection, contact sheets, asset probing tools, SRT output |
+| `src/interleave.mjs` | Measures how audio and video are ordered in the written file, and stores them in step again if they are far apart |
 | `src/cssfilter.mjs` | Parses CSS filter syntax and turns the color transforms into a 3D LUT |
 | `src/subtitles.mjs` `src/captions.mjs` | Subtitle file loading, the captions layer |
 | `src/anim.mjs` | Functions that produce values from the frame |
@@ -252,6 +253,7 @@ Keyframes are `{"keyframes": [[frame, value], ...], "easing": "linear"}`. `easin
   - A clip cut to exactly its length can lose its last frame. Cut it one frame longer and set the visible span with `enable`
 - **ffmpeg `scale`**: with the default rounding, the color matrix conversion (BT.601→BT.709) darkens luma by 2 levels. Always add `flags=accurate_rnd+full_chroma_int`
 - **Shifting the start position with `setpts`**: adding a value rounded to seconds can come out one frame early because of truncation. Compute it in an expression from the frame count and `round()` it
+- **Audio and video order in the file**: under heavy load ffmpeg can write tens of seconds of audio at once, far from the matching video (even with `-movflags +faststart`). A player streaming the file over the network then jumps between two places and stalls. After writing mp4 or mov, render measures the order and, if audio and video for the same moment are more than 2 s apart, stores them in step again with `-c copy` (the streams do not change; a warning gives the gap before and after)
 - **concat input**: writing `option framerate` for each image makes display times frame-accurate
 - **Slow zooms and pans**: `zoompan` and `crop` only move in whole pixels, so a slowly zooming or panning still picture judders: it wobbles back and forth from frame to frame, or alternates between moving 0 px and 2 px. Keyframed `scale` and `crop` are drawn with `perspective`, which interpolates at sub-pixel positions. A pan shifts the picture by the fractional amount and then crops (resizing in between blurs the edges). The frame number `in` in `perspective` expressions starts at 1
 - **Nesting in ffmpeg expressions**: nesting `if` for keyframes in order from the first one hits the expression depth limit at around 100 points ("Missing ')' or too many args"). Split the span in halves and nest those instead

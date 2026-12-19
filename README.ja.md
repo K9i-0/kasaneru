@@ -225,6 +225,7 @@ macOS では Chrome の補助プロセスが出力を開いたままにするこ
 | `src/ffmpeg.mjs` | manifestからffmpegのフィルタを組み立てる |
 | `src/validate.mjs` `src/resolve.mjs` | manifestの検証、省略や便利な書き方（順に並べる・長さの自動計算・ダッキング）の具体化 |
 | `src/inspect.mjs` `src/sheet.mjs` `src/media.mjs` `src/srt.mjs` | 動画の点検、コマ一覧、素材を調べる道具、SRT書き出し |
+| `src/interleave.mjs` | 書き出したファイルの音声と映像の並びを測り、離れていれば並べ直す |
 | `src/cssfilter.mjs` | CSSのfilterの書き方を読み、色の変換を3D LUTにする |
 | `src/subtitles.mjs` `src/captions.mjs` | 字幕ファイルの読み込み、字幕の層 |
 | `src/anim.mjs` | フレームから値を作る関数 |
@@ -252,6 +253,7 @@ macOS では Chrome の補助プロセスが出力を開いたままにするこ
   - ちょうどの長さに切ったクリップは最終コマが落ちることがある。1コマ長く切り、表示区間は `enable` で決める
 - **ffmpegの `scale`**: 既定の丸めでは、色行列の変換（BT.601→BT.709）で輝度が2段暗くなる。`flags=accurate_rnd+full_chroma_int` を必ず付ける
 - **`setpts` で開始位置をずらすとき**: 秒へ丸めた値を足すと、切り捨てで1コマ早まることがある。コマ数から式で計算して `round()` する
+- **音声と映像のファイル内の並び**: 負荷が高いと、ffmpegが音声を数十秒分まとめて先に書き、映像と遠く離れて置かれることがある（`-movflags +faststart` を付けていても起きる）。ネットワーク越しの再生では2か所を行き来して止まる。renderはmp4・movの書き出し後に並びを測り、同じ時刻の音声と映像が2秒より離れていれば `-c copy` で並べ直す（中身は変わらない。警告に前後の差を出す）
 - **concat入力**: 画像ごとに `option framerate` を書くと表示時刻がコマ単位で正確になる
 - **ゆっくりした拡大・パン**: `zoompan` や `crop` は位置を1px単位でしか動かせないので、静止画をゆっくり寄せる・パンすると、1コマごとに行きつ戻りつしたり、0pxと2pxの移動が交互になったりしてガタつく。キーフレームの `scale` と `crop` は `perspective`（小数の位置で補間する）で描く。パンは絵を小数だけずらしてから切り出す（拡大を挟むと端がぼやける）。`perspective` の式のフレーム番号 `in` は1から始まる
 - **ffmpegの式の入れ子**: キーフレームを先頭から順に `if` の入れ子にすると、100点ほどで式の深さの上限に当たる（"Missing ')' or too many args"）。区間を半分ずつに分けて入れ子にする

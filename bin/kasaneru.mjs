@@ -6,6 +6,7 @@ import path from 'node:path';
 import {parseArgs} from 'node:util';
 import {expandCaptions} from '../src/captions.mjs';
 import {buildFfmpegArgs, runFfmpeg} from '../src/ffmpeg.mjs';
+import {fixInterleave} from '../src/interleave.mjs';
 import {inspectVideo} from '../src/inspect.mjs';
 import {envelope, probeMedia} from '../src/media.mjs';
 import {resolveManifest} from '../src/resolve.mjs';
@@ -264,6 +265,13 @@ try {
 } catch (e) {
   // ffmpeg has already printed what went wrong. The working folder is kept so that the filter can be looked at.
   fail(`${e.message}\nThe working folder was kept: ${workDir}`, 1);
+}
+// Under heavy load ffmpeg can store audio and video far apart in the file, which makes network playback stall.
+// Check the finished file and, if needed, store the two in step again (the streams themselves do not change).
+let interleave;
+if (!still && (format === 'mp4' || format === 'mov') && probeMedia(out).hasAudio) {
+  interleave = fixInterleave(out);
+  if (interleave.rewritten) problems.warnings.push(`Audio and video were stored ${interleave.before.toFixed(1)} s apart in the file; rewrote them in step (now ${interleave.after.toFixed(1)} s).`);
 }
 const t2 = performance.now();
 // Delete the working folder unless it is wanted for inspection (--keep-work).

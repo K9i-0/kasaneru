@@ -5,6 +5,7 @@ import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {withBrowserPipes} from '../src/backends/launch.mjs';
+import {fixInterleave, measureSkew, skewSeconds} from '../src/interleave.mjs';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -964,4 +965,24 @@ test('audio: first track with trimBefore and from > 0 mixed with a from 0 track 
   ff('-i', out, '-i', shortA, '-map', '0:v', '-map', '1:a', '-c', 'copy', mismatched);
   const bad = JSON.parse(cli('inspect', mismatched));
   assert.ok(bad.warnings.some((w) => w.includes('does not match the video duration')), `expected mismatch warning, got: ${bad.warnings.join('; ')}`);
+});
+
+test('audio and video stored far apart in the file are rewritten in step', () => {
+  // Packets listed in file order: 1 s of video, then 10 s of audio, then the rest of the video.
+  assert.equal(skewSeconds([['video', 0, 0], ['video', 10, 1], ['audio', 20, 0], ['audio', 30, 10], ['video', 40, 2]]), 9, 'audio reaches 10 s while video is at 1 s');
+  assert.equal(skewSeconds([['audio', 5, 0.5], ['video', 0, 0], ['video', 10, 1], ['audio', 15, 1]]), 0.5, 'sorted by position');
+
+  // Fragmented MP4 stores each fragment as one block of video and then one block of audio: 10 s apart.
+  const bad = path.join(dir, 'apart.mp4');
+  ff('-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=24:d=12', '-f', 'lavfi', '-i', 'sine=f=440:d=12', '-c:v', 'libx264', '-g', '240',
+    '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov', '-frag_duration', '10000000', bad);
+  const hash = (file) => execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0', '-c', 'copy', '-f', 'streamhash', '-hash', 'md5', '-'], {encoding: 'utf8'})
+    .split('\n').filter((l) => /^\d,/.test(l)).join('\n');
+  const streams = hash(bad);
+  assert.ok(measureSkew(bad) > 5, 'the test file starts out of step');
+  const r = fixInterleave(bad);
+  assert.ok(r.rewritten);
+  assert.ok(r.after < 2, `in step after rewriting (${r.after} s)`);
+  assert.equal(hash(bad), streams, 'the streams themselves are unchanged');
+  assert.deepEqual(fixInterleave(bad), {before: r.after, after: r.after, rewritten: false}, 'a file in step is left alone');
 });

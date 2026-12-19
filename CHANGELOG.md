@@ -2,6 +2,12 @@
 
 All notable changes to `kasaneru` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Under heavy load, ffmpeg could store tens of seconds of audio far from the matching video in an mp4 or mov, so network playback stalled. `render` now measures the order after writing and, if audio and video are more than 2 s apart, stores them in step again without re-encoding.
+
 ## [0.1.4] - 2026-12-19
 
 ### Fixed
