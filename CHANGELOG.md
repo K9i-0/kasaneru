@@ -2,6 +2,13 @@
 
 All notable changes to `kasaneru` are documented in this file.
 
+## [0.1.4] - 2026-12-19
+
+### Fixed
+
+- Long sequences of one-frame PNG clips could exhaust decoder threads. A video layer with `sequence: true` now reads consecutive, matching PNGs through one decoder in clip order.
+- On macOS, rendering could pause for minutes after Chrome exited if a helper kept its output pipes open. Composition now proceeds without waiting for the helper to exit.
+
 ## [0.1.3] - 2026-12-11
 
 ### Fixed
