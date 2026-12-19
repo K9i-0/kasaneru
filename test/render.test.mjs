@@ -2,6 +2,9 @@
 //   node --test test/render.test.mjs
 import assert from 'node:assert/strict';
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import {setTimeout as delay} from 'node:timers/promises';
+import {withBrowserPipes} from '../src/backends/launch.mjs';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -14,6 +17,34 @@ const FPS = 30;
 const BG = 16; // luma of the background #000000
 const lumaOf = (sourceFrame) => 20 + 3 * sourceFrame;
 const ff = (...args) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args]);
+
+test('a helper holding stderr cannot block an exited browser, and other launches keep their pipes', async () => {
+  // Both children exit immediately after starting a helper. Each helper
+  // inherits stderr until released, with a fallback timeout if the test fails.
+  const release = path.join(dir, 'release-helpers');
+  const helper = `const timer = setInterval(() => {
+    if (require("node:fs").existsSync(process.argv[1])) clearInterval(timer);
+  }, 20);
+  setTimeout(() => clearInterval(timer), 5000).unref();`;
+  const parent = `require("node:child_process").spawn(process.execPath,
+    ["-e", process.argv[1], process.argv[2]], {stdio: ["ignore", "ignore", "inherit"]}).unref();`;
+  function start() {
+    const child = spawn(process.execPath, ['-e', parent, '--', helper, release, '--remote-debugging-pipe']);
+    return {exit: once(child, 'exit'), close: once(child, 'close'), child};
+  }
+  const launch = withBrowserPipes(async () => start());
+  const other = start(); // concurrent but outside the launch scope
+  const browser = await launch;
+  try {
+    await Promise.all([browser.exit, other.exit]);
+    const result = await Promise.race([browser.close, delay(2000, 'blocked', {ref: false})]);
+    assert.deepEqual(result, [0, null]);
+    assert.equal(other.child.stderr.destroyed, false);
+  } finally {
+    writeFileSync(release, '');
+    await other.close;
+  }
+});
 
 before(() => {
   // src.mp4: 60 frames. Frame n has luma 20+3n. The audio is a 440 Hz sine wave.

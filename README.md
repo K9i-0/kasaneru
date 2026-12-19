@@ -84,6 +84,7 @@ Requirements: Node 22, ffmpeg, Google Chrome (`browser`), Flutter (`flutter`). R
 The `flutter` backend writes its generated entry point and build cache into kasaneru's own `flutter_backend/` folder, so the folder kasaneru is installed in must be writable (a local `npm install` is; a system-wide install owned by root is not).
 
 The browser can be changed with the environment variable `KASANERU_BROWSER` (the path to an executable, or a name such as `chrome-beta`, `msedge`, or `chromium`).
+On macOS, a Chrome helper can keep output pipes open after the rendering browser exits. After 250 ms, kasaneru stops reading any remaining stdout and stderr from that browser so composition can start while the helper continues running. This places no limit on rendering time.
 
 ## manifest
 

@@ -84,6 +84,7 @@ node bin/kasaneru.mjs inspect out/basic.mp4
 `flutter` は、生成したエントリポイントとビルドのキャッシュをkasaneru自身の `flutter_backend/` フォルダに書く。そのため、kasaneruを入れたフォルダに書き込める必要がある（ローカルの `npm install` なら書ける。root所有のシステム全体へのインストールでは書けない）。
 
 ブラウザは環境変数 `KASANERU_BROWSER` で変えられる（実行ファイルのパスか、`chrome-beta` `msedge` `chromium` などの名前）。
+macOS では Chrome の補助プロセスが出力を開いたままにすることがある。描画用ブラウザの終了から 250 ミリ秒経っても残る標準出力と標準エラーの読み取りを打ち切り、補助プロセスの終了を待たずに動画の合成へ進む。描画時間に上限は設けない。
 
 ## manifest
 
