@@ -2,7 +2,7 @@
 
 All notable changes to `kasaneru` are documented in this file.
 
-## [Unreleased]
+## [0.1.6] - 2026-12-23
 
 ### Added
 
