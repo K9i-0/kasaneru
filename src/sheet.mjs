@@ -14,11 +14,19 @@ export function boundaryFrames(manifest) {
   return [...set].sort((a, b) => a - b);
 }
 
+// FFmpeg limits expression depth. A flat sum of eq() calls parses as a
+// left-deep tree. Balance the additions so depth grows logarithmically.
+function frameSelector(frames, start = 0, end = frames.length) {
+  if (end - start === 1) return `eq(n\\,${frames[start]})`;
+  const mid = Math.floor((start + end) / 2);
+  return `(${frameSelector(frames, start, mid)}+${frameSelector(frames, mid, end)})`;
+}
+
 export function contactSheet(video, frames, out, {cols = 4, cellWidth = 320} = {}) {
   if (frames.length === 0) throw new Error('There are no frames to lay out');
   const hasText = spawnSync('ffmpeg', ['-hide_banner', '-filters'], {encoding: 'utf8'}).stdout.includes('drawtext');
   const rows = Math.ceil(frames.length / cols);
-  const select = frames.map((f) => `eq(n\\,${f})`).join('+');
+  const select = frameSelector(frames);
   const label = hasText ? `,drawtext=text='%{eif\\:n\\:d}':x=6:y=6:fontsize=20:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=4` : '';
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', video, '-vf', `select='${select}'${label},scale=${cellWidth}:-2,tile=${cols}x${rows}:padding=4:color=0x202020`, '-frames:v', '1', '-fps_mode', 'passthrough', out]);
   return {out, frames, cols, rows, labeled: hasText};

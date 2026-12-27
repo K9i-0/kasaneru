@@ -6,6 +6,7 @@ import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {withBrowserPipes} from '../src/backends/launch.mjs';
 import {buildFfmpegArgs} from '../src/ffmpeg.mjs';
+import {contactSheet} from '../src/sheet.mjs';
 import {fixInterleave, measureSkew, skewSeconds} from '../src/interleave.mjs';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -620,6 +621,21 @@ test('contact sheet (sheet)', () => {
   const byManifest = JSON.parse(cli('sheet', out, '--manifest', file, '--backend', 'none', '-o', path.join(dir, 'sheet2.png')));
   assert.deepEqual(byManifest.frames, [0, 10, 29, 39], 'where the clip enters and leaves, and the first and last frames of the whole');
   assert.ok(existsSync(path.join(dir, 'sheet2.png')));
+});
+
+test('a long list of sparse frames fills the contact sheet in source order', () => {
+  const src = path.join(dir, 'alternating.mp4'), sheet = path.join(dir, 'sparse.png');
+  // Requested frames alternate black and white. All the skipped ones are grey.
+  ff('-f', 'lavfi', '-i', "nullsrc=s=64x64,geq=lum='if(mod(N,2),128,if(mod(N,4),235,16))':cb=128:cr=128", '-frames:v', '256', src);
+  const frames = Array.from({length: 128}, (_, i) => 2 * i);
+  contactSheet(src, frames, sheet, {cols: 16, cellWidth: 64});
+  const pixels = ff('-i', sheet, '-pix_fmt', 'gray', '-f', 'rawvideo', '-');
+  const width = 16 * 68 - 4;
+  assert.equal(pixels.length, width * (8 * 68 - 4));
+  for (const [i, frame] of frames.entries()) {
+    const x = (i % 16) * 68 + 32, y = Math.floor(i / 16) * 68 + 53;
+    near(pixels[y * width + x], i % 2 ? 255 : 0, 5, 'frame ' + frame);
+  }
 });
 
 test('writing captions as SRT (srt)', () => {
