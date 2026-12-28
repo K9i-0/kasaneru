@@ -2,6 +2,12 @@
 
 All notable changes to `kasaneru` are documented in this file.
 
+## [0.1.7] - 2026-12-28
+
+### Fixed
+
+- `sheet` could fail when selecting many frames because the selection expression exceeded ffmpeg's nesting limit. It now groups the frame checks into a balanced expression so long lists work.
+
 ## [0.1.6] - 2026-12-23
 
 ### Added
